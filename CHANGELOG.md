@@ -1,5 +1,13 @@
 # Craft Opportunities
 
+## 3.5.0
+
+- Recipes your characters know now take their materials and yield from the game, so a patch that changes them shows
+  at once, before SkillUp Forever or Crafter's Journal is updated.
+- In the details, click the product, a material, the recipe item, a vendor, quest or NPC for its Wowhead address.
+- Fixed: after opening one of the window's dropdowns, the game's own menus could fail, and setting a raid target icon
+  from a unit frame was blocked.
+
 ## 3.4.1
 
 - **Crafter's Journal** now works in place of SkillUp Forever: with either one, the window adds the recipes your

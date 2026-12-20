@@ -61,7 +61,7 @@ unit price and source, and the sale assumptions. With SkillUp Forever or Crafter
 the recipe is learned, and when it knows where a recipe item comes from, its vendors, quests and drops.
 
 Hover a row for the product's tooltip, and Shift-click it to link it in chat. Ctrl-click (Cmd-click on a Mac) a row,
-item, vendor, quest or NPC to get its Wowhead address. The game cannot open a browser, so the address shows in a
+or click the product, an item, vendor, quest or NPC in the details, to get its Wowhead address. The game cannot open a browser, so the address shows in a
 small window, selected and ready for Ctrl+C.
 
 ### States

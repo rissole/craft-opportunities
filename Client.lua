@@ -153,6 +153,33 @@ for _, name in ipairs({"RecipeName", "RecipeIcon", "ProfessionName", "VendorPric
     Reader[name] = Crafts.SkillUp.Reader[name]
 end
 
+-- Whether a recorded character knows a recipe.
+local function Known(recipeID)
+    for _, record in pairs(Crafts.saved and Crafts.saved.characters or {}) do
+        if record.known[recipeID] then return true end
+    end
+    return false
+end
+
+-- Gives a catalogue's reader (SkillUp.lua, CraftersJournal.lua) the client's output and reagents for known recipes, so
+-- a game patch that changes them shows before the catalogue is updated. Other recipes, and any the client has no
+-- complete schematic for, keep the catalogue's.
+function Client.Live(catalogue)
+    local output, count, reagent = catalogue.RecipeOutput, catalogue.ReagentCount, catalogue.Reagent
+    local function Live(recipeID) return Known(recipeID) and Record(recipeID) ~= nil end
+    function catalogue.RecipeOutput(recipeID)
+        return (Live(recipeID) and Reader.RecipeOutput or output)(recipeID)
+    end
+    function catalogue.ReagentCount(recipeID)
+        return (Live(recipeID) and Reader.ReagentCount or count)(recipeID)
+    end
+    function catalogue.Reagent(recipeID, index)
+        return (Live(recipeID) and Reader.Reagent or reagent)(recipeID, index)
+    end
+end
+
+Client.Live(Crafts.SkillUp.Reader)
+
 -- The reader, with the recipe list as the characters' records have it now.
 function Client.Open()
     Rebuild()

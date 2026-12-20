@@ -196,6 +196,8 @@ for _, name in ipairs({"RecipeName", "RecipeIcon", "ProfessionName", "VendorPric
     Reader[name] = Crafts.SkillUp.Reader[name]
 end
 
+Crafts.Client.Live(Reader)
+
 -- The reader when Crafter's Journal is loaded and its tables have the shape above, else nil.
 function Journal.Open()
     local journal = Addon()

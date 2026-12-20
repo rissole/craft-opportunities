@@ -198,30 +198,234 @@ end
 
 -- Controls ----------------------------------------------------------------------------------------------------
 
--- Under the gamepad interface the client's gamepad frame manager takes any menu an addon opens into its focus under
--- that addon's taint (SkillUp Forever #398), so a click steps to the next choice instead of opening the menu. A menu
--- of checkboxes has no next choice, so it passes its own step.
-local function GamepadSafe(dropdown, step)
-    if not (DropdownButtonMixin and InputUtil and InputUtil.IsGamepadUIEnabled) then return end
-    function dropdown:OpenMenu()
-        if not InputUtil.IsGamepadUIEnabled() then return DropdownButtonMixin.OpenMenu(self) end
-        if not self:IsEnabled() then return end
-        if step then return step() end
-        self:GenerateMenu()
-        local _, nextRadio = self:CollectSelectionData()
-        if nextRadio and MenuInputContext then self:Pick(nextRadio, MenuInputContext.MouseWheel) end
-    end
-end
+-- The dropdowns draw their menus in frames of our own. The client's Blizzard menus share one manager and one pool of
+-- frames, and no addon can open one without leaving its taint there: the game's own menus then fail, and setting a
+-- raid target icon from a unit frame is blocked as this addon's action. The dropdown keeps the Blizzard button, whose
+-- SetupMenu only builds the description that names the closed button's choice; it never opens a Blizzard menu.
+local MENU_REFRESH = "refresh" -- a menu callback's answer that keeps the menu open, redrawn
+local Dropdown
 
-local function Dropdown(parent, width, setup, step)
-    local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
-    dropdown:SetWidth(width)
-    dropdown:SetupMenu(function(_, root)
-        if root.SetScrollMode then root:SetScrollMode(20 * 20) end
-        setup(root)
-    end)
-    GamepadSafe(dropdown, step)
-    return dropdown
+do
+    local MENU_ROW, MENU_DIVIDER, MENU_ICON, MENU_INSET, MENU_MAX_ROWS = 20, 9, 16, 8, 20
+
+    local Description = {}
+    Description.__index = Description
+
+    local function NewEntry(root, kind, text, fields)
+        local entry = setmetatable(fields or {}, Description)
+        entry.kind, entry.text = kind, text
+        root.entries[#root.entries + 1] = entry
+        return entry
+    end
+
+    function Description:CreateButton(text, onClick) return NewEntry(self, "button", text, {onClick = onClick}) end
+    function Description:CreateTitle(text) return NewEntry(self, "title", text) end
+    function Description:CreateDivider() return NewEntry(self, "divider") end
+    function Description:CreateRadio(text, isSelected, setSelected, data)
+        return NewEntry(self, "radio", text, {isSelected = isSelected, setSelected = setSelected, data = data})
+    end
+    function Description:CreateCheckbox(text, isSelected, setSelected, data)
+        return NewEntry(self, "checkbox", text, {isSelected = isSelected, setSelected = setSelected, data = data})
+    end
+    function Description:SetEnabled(enabled) self.enabled = enabled end
+
+    local function EntryEnabled(entry)
+        if entry.kind == "title" or entry.kind == "divider" then return false end
+        local enabled = entry.enabled
+        if type(enabled) == "function" then return enabled() ~= false end
+        return enabled ~= false
+    end
+
+    local menu -- the one open dropdown menu
+
+    local function BuildMenuDescription()
+        local root = setmetatable({entries = {}}, Description)
+        menu.setup(root)
+        menu.entries = root.entries
+    end
+
+    local function MenuRow(index, pick)
+        local row = menu.rows[index]
+        if row then return row end
+        row = CreateFrame("Button", nil, menu)
+        row:RegisterForClicks("LeftButtonUp")
+        local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+        highlight:SetAllPoints()
+        highlight:SetColorTexture(1, 1, 1, 0.12)
+        row.box = row:CreateTexture(nil, "ARTWORK")
+        row.box:SetSize(MENU_ICON, MENU_ICON)
+        row.box:SetPoint("LEFT")
+        row.tick = row:CreateTexture(nil, "OVERLAY")
+        row.tick:SetAllPoints(row.box)
+        row.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.label:SetJustifyH("LEFT")
+        row.line = row:CreateTexture(nil, "ARTWORK")
+        row.line:SetHeight(1)
+        row.line:SetPoint("LEFT")
+        row.line:SetPoint("RIGHT")
+        row.line:SetColorTexture(1, 1, 1, 0.15)
+        row:SetScript("OnClick", function(self) pick(self.entry) end)
+        menu.rows[index] = row
+        return row
+    end
+
+    local function DrawMenu(pick)
+        local entries = menu.entries
+        local count = #entries
+        menu.offset = math.max(0, math.min(menu.offset, count - MENU_MAX_ROWS))
+        -- As wide as the button, or as the widest label so the width holds while it scrolls.
+        local labelWidth = 0
+        for _, entry in ipairs(entries) do
+            menu.measure:SetText(entry.text or "")
+            local indent = (entry.kind == "radio" or entry.kind == "checkbox") and MENU_ICON + 4 or 0
+            labelWidth = math.max(labelWidth, menu.measure:GetStringWidth() + indent)
+        end
+        local width = math.max(menu.owner:GetWidth(), labelWidth + 2 * MENU_INSET + 8)
+        for _, row in ipairs(menu.rows) do row:Hide() end
+        local y, shown = -MENU_INSET, 0
+        for index = menu.offset + 1, math.min(count, menu.offset + MENU_MAX_ROWS) do
+            shown = shown + 1
+            local entry, row = entries[index], MenuRow(shown, pick)
+            local enabled, choice = EntryEnabled(entry), entry.kind == "radio" or entry.kind == "checkbox"
+            local height = entry.kind == "divider" and MENU_DIVIDER or MENU_ROW
+            row.entry = entry
+            row:SetHeight(height)
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", MENU_INSET, y)
+            row:SetPoint("TOPRIGHT", -MENU_INSET, y)
+            row:EnableMouse(enabled)
+            row.line:SetShown(entry.kind == "divider")
+            row.box:SetShown(choice)
+            row.tick:Hide()
+            if entry.kind == "radio" then
+                row.box:SetTexture("Interface\\Buttons\\UI-RadioButton")
+                local selected = entry.isSelected(entry.data)
+                row.box:SetTexCoord(selected and 0.25 or 0, selected and 0.5 or 0.25, 0, 1)
+            elseif entry.kind == "checkbox" then
+                row.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
+                row.box:SetTexCoord(0, 1, 0, 1)
+                row.tick:SetShown(entry.isSelected(entry.data) and true or false)
+            end
+            row.box:SetDesaturated(not enabled)
+            row.label:SetShown(entry.kind ~= "divider")
+            row.label:SetFontObject(entry.kind == "title" and "GameFontNormalSmall"
+                or enabled and "GameFontHighlightSmall" or "GameFontDisableSmall")
+            row.label:ClearAllPoints()
+            row.label:SetPoint("LEFT", choice and MENU_ICON + 4 or 0, 0)
+            row.label:SetPoint("RIGHT")
+            row.label:SetText(entry.text or "")
+            row:Show()
+            y = y - height
+        end
+        local listHeight = -y - MENU_INSET
+        menu:SetSize(width, listHeight + 2 * MENU_INSET)
+        -- A thumb on the right edge when the list scrolls (with the mouse wheel).
+        menu.thumb:SetShown(count > MENU_MAX_ROWS)
+        if count > MENU_MAX_ROWS then
+            local thumbHeight = math.max(12, listHeight * MENU_MAX_ROWS / count)
+            menu.thumb:SetHeight(thumbHeight)
+            menu.thumb:ClearAllPoints()
+            menu.thumb:SetPoint("TOPRIGHT", -3,
+                -MENU_INSET - (listHeight - thumbHeight) * menu.offset / (count - MENU_MAX_ROWS))
+        end
+    end
+
+    local function PickEntry(entry)
+        local response
+        if entry.kind == "radio" or entry.kind == "checkbox" then
+            response = entry.setSelected(entry.data)
+            if entry.kind == "checkbox" then response = MENU_REFRESH end
+        elseif entry.onClick then
+            response = entry.onClick(entry.data)
+        end
+        -- A radio's button names its choice; the checkbox menus set their own text as they change.
+        local owner = menu.owner
+        if entry.kind == "radio" and owner.GenerateMenu then owner:GenerateMenu() end
+        if response == MENU_REFRESH and menu:IsShown() then
+            BuildMenuDescription()
+            DrawMenu(PickEntry)
+        else
+            menu:Hide()
+        end
+    end
+
+    local function BuildMenu()
+        local frame = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        frame:SetFrameStrata("FULLSCREEN_DIALOG")
+        if frame.SetFixedFrameStrata then frame:SetFixedFrameStrata(true) end
+        frame:SetClampedToScreen(true)
+        frame:EnableMouse(true)
+        frame:EnableMouseWheel(true)
+        if frame.SetBackdrop then
+            frame:SetBackdrop({
+                bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                tile = true, tileSize = 16, edgeSize = 16,
+                insets = {left = 4, right = 4, top = 4, bottom = 4},
+            })
+            frame:SetBackdropColor(0.06, 0.06, 0.06, 0.95)
+            frame:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+        end
+        frame.rows = {}
+        frame.measure = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        frame.measure:Hide()
+        frame.thumb = frame:CreateTexture(nil, "OVERLAY")
+        frame.thumb:SetWidth(3)
+        frame.thumb:SetColorTexture(1, 1, 1, 0.3)
+        frame:Hide()
+        frame:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
+        frame:SetScript("OnHide", function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
+        frame:SetScript("OnEvent", function(self)
+            if not (self:IsMouseOver() or (self.owner and self.owner:IsMouseOver())) then self:Hide() end
+        end)
+        frame:SetScript("OnMouseWheel", function(self, delta)
+            self.offset = self.offset - delta
+            DrawMenu(PickEntry)
+        end)
+        return frame
+    end
+
+    local function ToggleMenu(dropdown, setup)
+        if menu and menu:IsShown() and menu.owner == dropdown then return menu:Hide() end
+        menu = menu or BuildMenu()
+        menu.owner, menu.setup, menu.offset = dropdown, setup, 0
+        -- Parented to the button, so it closes with the window.
+        menu:SetParent(dropdown)
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:ClearAllPoints()
+        menu:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -2)
+        BuildMenuDescription()
+        DrawMenu(PickEntry)
+        menu:Show()
+    end
+
+    -- Under the gamepad interface a press steps to the next choice instead of opening the menu. A menu of checkboxes has
+    -- no next choice, so it passes its own step.
+    local function GamepadStep(dropdown, step)
+        if step then return step() end
+        if not (dropdown.GenerateMenu and dropdown.CollectSelectionData and MenuInputContext) then return end
+        dropdown:GenerateMenu()
+        local _, nextRadio = dropdown:CollectSelectionData()
+        if nextRadio then dropdown:Pick(nextRadio, MenuInputContext.MouseWheel) end
+    end
+
+    function Dropdown(parent, width, setup, step)
+        local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+        dropdown:SetWidth(width)
+        dropdown:SetupMenu(function(_, root) setup(root) end)
+        function dropdown:OpenMenu()
+            if not self:IsEnabled() then return end
+            if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then
+                return GamepadStep(self, step)
+            end
+            ToggleMenu(self, setup)
+        end
+        function dropdown:CloseMenu()
+            if menu and menu.owner == self then menu:Hide() end
+        end
+        return dropdown
+    end
 end
 
 local function Radio(root, text, value, get, set)
@@ -306,7 +510,7 @@ end
 local function ProfessionsChanged()
     viewAt = 0
     UpdateProfessionsText()
-    return MenuResponse and MenuResponse.Refresh
+    return MENU_REFRESH
 end
 
 local function ProfessionLabel(skillLine)
@@ -424,7 +628,7 @@ end
 local function ItemClassesChanged()
     viewAt = 0
     UpdateItemClassesText()
-    return MenuResponse and MenuResponse.Refresh
+    return MENU_REFRESH
 end
 
 -- The type's name and how many rows it holds under the other filters; all grey when it holds none.
@@ -708,7 +912,7 @@ end
 
 -- Wowhead links -------------------------------------------------------------------------------------------------
 
--- The game cannot open a browser for an addon (LaunchURL is restricted to Blizzard's code), so a Ctrl-click (Cmd-click on a Mac) shows the page's address selected, ready to
+-- The game cannot open a browser for an addon (LaunchURL is restricted to Blizzard's code), so a click shows the page's address selected, ready to
 -- copy, in a small window over this one, as ForeverCore's profile link does. Ctrl+C closes it.
 local WOWHEAD = "https://www.wowhead.com/forever/"
 local LINK_WIDTH, LINK_HEIGHT = 440, 132
@@ -788,7 +992,6 @@ end
 local function AddLinkHints(tooltip, chat)
     local add = GameTooltip_AddInstructionLine or function(tip, text) tip:AddLine(text, 0, 1, 0) end
     if chat then add(tooltip, "Shift-click to link it in chat.") end
-    add(tooltip, "Ctrl-click for a Wowhead link.")
 end
 
 local function InsertItemLink(itemID)
@@ -820,15 +1023,15 @@ end
 local function OnDetailClick(line, button)
     local link = line.link
     if not link or button ~= "LeftButton" then return end
-    if LinkModifier() then
-        local name, icon = line.Left:GetText(), nil
-        if link.kind == "item" then
-            name, icon = ItemName(link.id), ItemIcon(link.id)
-        end
-        ShowWowhead(link.kind, link.id, name, icon)
-    elseif link.kind == "item" and IsModifiedClick and IsModifiedClick("CHATLINK") then
+    if link.kind == "item" and IsModifiedClick and IsModifiedClick("CHATLINK") then
         InsertItemLink(link.id)
+        return
     end
+    local name, icon = line.Left:GetText(), nil
+    if link.kind == "item" then
+        name, icon = ItemName(link.id), ItemIcon(link.id)
+    end
+    ShowWowhead(link.kind, link.id, name, icon)
 end
 
 -- Details ----------------------------------------------------------------------------------------------------
@@ -924,7 +1127,7 @@ local function AddDetail(style, left, right, icon, r, g, b)
 end
 
 -- Points a detail line at a Wowhead page ("item", "npc" or "quest"): it highlights under the mouse, shows a
--- tooltip, and takes Ctrl-click (and Shift-click for an item).
+-- tooltip, and a click opens its Wowhead address (Shift-click links an item in chat).
 local function Linked(line, kind, id, where)
     if not id then return end
     line.link = {kind = kind, id = id, where = where}
@@ -944,7 +1147,7 @@ end
 
 -- The recipe item and where it comes from, as the catalogue has it (RecipeSources, when it has them): vendors this
 -- character can deal with first, then quests, named drops with their chance when known, world drops and containers. Another faction's
--- vendor or quest is red, as in SkillUp's tooltips. Every line takes Ctrl-click for its Wowhead page.
+-- vendor or quest is red, as in SkillUp's tooltips. A click on any line gives its Wowhead page.
 local VENDORS_SHOWN = 3
 local OTHER_SIDE = {1, 0.31, 0.31}
 
@@ -962,14 +1165,9 @@ local function RecipeItemDetails(recipeID, recipeItem)
         recipeItem)
     local found, reason = reader.RecipeSources(recipeID)
     if not found then
-        if reason == "unavailable" then
-            AddDetail("place", "Ctrl-click the recipe item for its Wowhead page.")
-        elseif reason == "loading" then
-            AddDetail("place", "Looking up where it comes from...")
+        if reason == "loading" then
             -- The catalogue reads a profession over a few frames; draw again once it may have finished.
             redrawAt = redrawAt or GetTime() + 1
-        else
-            AddDetail("place", "Source not known. Ctrl-click the recipe item for its Wowhead page.")
         end
         return
     end
@@ -989,9 +1187,6 @@ local function RecipeItemDetails(recipeID, recipeItem)
     end
     if found.world then AddDetail("source", "World drop") end
     if found.containers then AddDetail("source", "Found in containers") end
-    if #found.vendors + #found.quests + #found.drops == 0 and not (found.world or found.containers) then
-        AddDetail("place", "Where it comes from is not known.")
-    end
 end
 
 -- Sold per day and sale rate, each with a short reading: only with sales data (the Sold/day column).
@@ -1073,7 +1268,8 @@ local function RenderDetails()
             end
             local color = STATE_COLORS[state]
             AddDetail("text", text, nil, nil, color[1], color[2], color[3])
-            AddDetail("note", Crafts:Freshness(crafter, skillLine))
+            local note = Crafts:Freshness(crafter, skillLine)
+            if note then AddDetail("note", note) end
         end
     end
 
@@ -1761,8 +1957,8 @@ local function BuildPricing(parent, details)
     pricing.SaleVendor:SetScript("OnClick", ToggleSaleVendor)
     local saleVendorLabel = Text(pricing.SaleVendor, "GameFontHighlightSmall")
     saleVendorLabel:SetPoint("LEFT", pricing.SaleVendor, "RIGHT", 2, 0)
-    saleVendorLabel:SetText("Sell to a vendor (VendorSell). Applies at once.")
-    local vendorLabel = Label("Vendor-sold materials")
+    saleVendorLabel:SetText("Vendor sell only")
+    local vendorLabel = Label("Buy price of vendor-sold materials:")
     pricing.Vendor = Dropdown(pricing, width, function(root)
         for _, option in ipairs(Prices.VENDOR_OPTIONS) do
             Radio(root, option[2], option[1], function() return pricing.vendor end,

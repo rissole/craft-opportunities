@@ -351,21 +351,16 @@ function Crafts:Crafters()
     return crafters
 end
 
--- How current a character's knowledge of one profession is, in words.
+-- What to know about a character's record of one profession, in words; nil when there is nothing to say.
 function Crafts:Freshness(crafter, skillLine)
     local entry = crafter.professions[skillLine]
     if not entry then return "Profession not recorded." end
-    local text
-    if entry.scanned then
-        text = "Recipes scanned " .. Crafts.Ago(entry.scanned) .. "."
-    else
-        text = "Recipes read from the spellbook; open the profession on " .. crafter.fullName .. " to confirm them."
-    end
-    if not crafter.current and crafter.updated then
-        text = text .. " Skill recorded " .. Crafts.Ago(crafter.updated) .. "."
+    local notes = {}
+    if not entry.scanned then
+        notes[#notes + 1] = "Unknown. Open professions tab to scan."
     end
     if crafter.elsewhere then
-        text = text .. " Other ruleset or faction: priced at this character's market."
+        notes[#notes + 1] = "Other ruleset or faction: priced at this character's market."
     end
-    return text
+    return #notes > 0 and table.concat(notes, " ") or nil
 end

@@ -216,12 +216,3 @@ function Crafts:DataChanged() end
 function Crafts:CombatChanged() end
 function Crafts:ItemInfo() end
 function Crafts:OpenWindow() end
-
-function Crafts.Ago(time)
-    if type(time) ~= "number" then return nil end
-    local seconds = math.max(0, GetServerTime() - time)
-    if seconds < 90 then return "just now" end
-    if seconds < 5400 then return string.format("%d min ago", math.floor(seconds / 60 + 0.5)) end
-    if seconds < 129600 then return string.format("%d h ago", math.floor(seconds / 3600 + 0.5)) end
-    return string.format("%d days ago", math.floor(seconds / 86400 + 0.5))
-end
