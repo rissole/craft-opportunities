@@ -7,7 +7,7 @@ local _, Crafts = ...
 -- recipe item comes from is RecipeSources, when SkillUp has it. Which characters know which recipes is Craft
 -- Opportunities' own record (Characters.lua), not SkillUp's.
 --
--- Vendor prices come from Auctionator or TSM. The rest comes from the client: recipe names and icons, profession
+-- Vendor prices come from Auctionator, TSM or Informant. The rest comes from the client: recipe names and icons, profession
 -- names and sell prices.
 local Source = {}
 Crafts.SkillUp = Source
@@ -205,8 +205,8 @@ end
 
 -- Prices -------------------------------------------------------------------------------------------------------------
 
--- What a vendor charges for one, "seen": what Auctionator saw at a merchant, else TSM's VendorBuy. Nil for an item no
--- vendor is known to sell.
+-- What a vendor charges for one, "seen": what Auctionator saw at a merchant, else TSM's VendorBuy, else Informant's (in
+-- the Auctioneer suite) for an item vendors sell without a limit. Nil for an item no vendor is known to sell.
 function Reader.VendorPrice(itemID)
     local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
     if auctionator and type(auctionator.GetVendorPriceByItemID) == "function" then
@@ -216,6 +216,13 @@ function Reader.VendorPrice(itemID)
     if TSM_API and type(TSM_API.GetCustomPriceValue) == "function" then
         local ok, price = pcall(TSM_API.GetCustomPriceValue, "VendorBuy", "i:" .. itemID)
         if ok and Positive(price) then return price, "seen" end
+    end
+    local link = Informant and type(Informant.GetItem) == "function" and select(2, C_Item.GetItemInfo(itemID))
+    if link then
+        local ok, item = pcall(Informant.GetItem, link)
+        if ok and type(item) == "table" and tonumber(item.limited) == 0 and Positive(item.buy) then
+            return item.buy, "seen"
+        end
     end
     return nil
 end

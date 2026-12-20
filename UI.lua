@@ -27,7 +27,7 @@ local function Layout()
 end
 local DETAIL_WIDTH = DETAILS_WIDTH - 8 - 26 - 4
 -- A calculation runs up to BUDGET_MS of each frame. Prices are kept for CACHE_SECONDS, also while the window is
--- closed, unless Auctionator records a price meanwhile (WatchAuctionator).
+-- closed, unless Auctionator records a price or Auctioneer finishes a scan meanwhile (WatchAuctions).
 local BUDGET_MS, CACHE_SECONDS = 12, 300
 local ICON = "Interface\\Icons\\INV_Misc_Coin_02"
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -53,8 +53,9 @@ local dropdowns = {}
 -- and the filter the view was drawn with. The price cache outlives a close, so reopening only asks for prices again
 -- once they are old or have changed.
 local reader, job, work, view, cache, filter
--- The Auctionator database being watched, and whether it has recorded a price since the cache was made.
-local watched, auctionChanged = nil, false
+-- The Auctionator database being watched, whether Auctioneer is, and whether either has recorded prices since the
+-- cache was made.
+local watched, watchedAuctioneer, auctionChanged = nil, false, false
 local selected, searchText, paused = nil, "", false
 local restartAt, viewAt, redrawAt
 
@@ -1548,16 +1549,24 @@ local function RebuildView()
 end
 
 -- Auctionator records every price it sees, from scans and single searches alike, through Database:SetPrice.
-local function WatchAuctionator()
+-- Auctioneer announces each finished scan to its modules as the "scanfinish" processor message.
+local function WatchAuctions()
     local db = Auctionator and Auctionator.Database
-    if db == watched or type(db) ~= "table" or type(db.SetPrice) ~= "function" then return end
-    watched = db
-    hooksecurefunc(db, "SetPrice", function() auctionChanged = true end)
+    if db ~= watched and type(db) == "table" and type(db.SetPrice) == "function" then
+        watched = db
+        hooksecurefunc(db, "SetPrice", function() auctionChanged = true end)
+    end
+    if not watchedAuctioneer and type(AucAdvanced) == "table" and type(AucAdvanced.SendProcessorMessage) == "function" then
+        watchedAuctioneer = true
+        hooksecurefunc(AucAdvanced, "SendProcessorMessage", function(message)
+            if message == "scanfinish" then auctionChanged = true end
+        end)
+    end
 end
 
 local function Start(resetPrices)
     restartAt = nil
-    WatchAuctionator()
+    WatchAuctions()
     local state, text
     reader, state, text = Crafts:Dependencies()
     if state ~= "ok" then
@@ -1676,17 +1685,17 @@ local function ShowSaleField()
     pricing.Sale:ClearFocus()
 end
 
--- Without TSM, the sale choice's radio buttons. Auction price needs Auctionator: without it the choice shows Vendor
--- price and Auction price cannot be clicked, while a saved Auction price is kept for when Auctionator is back.
+-- Without TSM, the sale choice's radio buttons. Auction price needs Auctioneer or Auctionator: without either the
+-- choice shows Vendor price and Auction price cannot be clicked, while a saved Auction price is kept for their return.
 local function ShowSaleRadios()
-    local auction = Prices.HasAuctionator()
+    local auction = #Prices.AuctionSources() > 0
     local value = auction and pricing.saleWithoutTSM or "vendor"
     for _, radio in ipairs(pricing.SaleRadios) do
         local enabled = radio.value ~= "auction" or auction
         radio:SetChecked(radio.value == value)
         radio:SetEnabled(enabled)
         radio:SetAlpha(enabled and 1 or 0.5)
-        radio.label:SetText(radio.text .. (enabled and "" or " (needs Auctionator)"))
+        radio.label:SetText(radio.text .. (enabled and "" or " (needs Auctionator or Auctioneer)"))
         radio.label:SetTextColor(enabled and 1 or 0.5, enabled and 1 or 0.5, enabled and 1 or 0.5)
     end
 end
@@ -1708,7 +1717,7 @@ local CURSEFORGE = "https://www.curseforge.com/wow/addons/"
 local SUGGESTIONS = {
     {name = "Auctionator", slug = "auctionator", icon = "Interface\\Icons\\INV_Misc_Coin_01",
         headline = "Most prices are missing", line = "Auctionator prices materials from your auction house scans.",
-        wanted = function() return not (Prices.HasTSM() or Prices.HasAuctionator()) end},
+        wanted = function() return not Prices.HasTSM() and #Prices.AuctionSources() == 0 end},
     {name = "SkillUp Forever", slug = "skillup-forever", icon = "Interface\\Icons\\INV_Scroll_03", dismissable = true,
         headline = "Find recipes worth learning", line = "SkillUp Forever adds learnable recipes and where to get them.",
         text = "Adds the recipes your characters could learn, with the skill each needs and where to get it.",

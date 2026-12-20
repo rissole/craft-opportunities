@@ -5,13 +5,13 @@ covers the recipes each character knows and, with SkillUp Forever or Crafter's J
 it lists material cost, estimated sale proceeds, profit and return on materials.
 
 Craft Opportunities records each character's professions and learned recipes itself, and reads their materials and
-products from the game. Prices come from TradeSkillMaster or Auctionator.
+products from the game. Prices come from TradeSkillMaster, Auctioneer or Auctionator.
 
 ## Requirements
 
 - The WoW Forever client.
-- **Auctionator** or **TradeSkillMaster** (recommended) for auction prices, and for the vendor prices they have seen
-  at merchants. With neither, only what a vendor pays for a product is known, so most profits are missing.
+- **TradeSkillMaster**, **Auctioneer (Forever)** or **Auctionator** (recommended) for auction prices, and for vendor
+  prices. With none, only what a vendor pays for a product is known, so most profits are missing.
 - **SkillUp Forever v1.12.0 or later** (optional) adds the recipes your characters could learn, with their learn
   requirements and where the recipe comes from. It needs **ForeverCore**.
 - **Crafter's Journal** (optional) does the same when SkillUp Forever is not installed.
@@ -93,15 +93,16 @@ As in TSM, no auction house cut is taken on top; a sale expression carries its o
 `* 0.95`). Pricing lets you set your own material and sale expressions, choose whether a cheaper vendor price
 replaces a material's TSM price, or value sales at `VendorSell`.
 
-**Without TSM**, the auction price is Auctionator's latest scan, and a material costs the cheaper of a vendor's price
-and the auction price. What a product sells for is chosen under **Pricing > Products sell for**:
+**Without TSM**, the auction price is Auctioneer's market value, or Auctionator's latest scan for an item Auctioneer
+has no value for, and a material costs the cheaper of a vendor's price and the auction price. What a product sells for is chosen under **Pricing > Products sell for**:
 
 | Choice | A product sells for |
 | --- | --- |
 | Vendor price (the default) | its vendor sell price |
 | Auction price if higher | its auction price less a 5% cut, or its vendor sell price if that is more |
 
-*Auction price if higher* needs Auctionator; without it the choice cannot be picked, and vendor prices are used.
+*Auction price if higher* needs Auctioneer or Auctionator; without either the choice cannot be picked, and vendor
+prices are used.
 
 In both modes, owned and gathered materials are priced as bought, never free. A missing price stays unknown, never 0.
 Recipes that make no item, or whose product is bind on pickup or a quest item, are not listed; the status line
@@ -124,10 +125,11 @@ window has no sales column or filter.
 Craft Opportunities saves only its settings and a record for each character in `CraftOpportunitiesDB`, keyed by the
 character's GUID: name, surname, ruleset, faction, profession levels and names, the recipes it knows, and when each
 profession window was last fully recorded. Recipe data stays in SkillUp Forever, Crafter's Journal or the game, and prices and sales data
-in TSM or Auctionator.
+in TSM, Auctioneer or Auctionator.
 
 The calculation runs a few milliseconds per frame, pauses in combat, and releases everything when the window closes.
-Neither TSM nor Auctionator signals new prices, so click **Refresh** after a scan.
+Prices are reread once Auctionator records a price or Auctioneer finishes a scan; after other new TSM data, click
+**Refresh**.
 
 ## Limitations
 

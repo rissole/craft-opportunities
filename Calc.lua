@@ -67,7 +67,7 @@ end
 
 -- A per-calculation cache over one pricing snapshot (Prices.Current): material[itemID] and sale[itemID] are copper or
 -- false for no price, source[itemID] and saleSource[itemID] where those came from, saleCut[itemID] the auction house
--- cut (in percent) that sale pays, bind[itemID] whether an output can be sold, pending[itemID] outputs whose binding
+-- cut (in percent) that sale pays, bind[itemID] whether an output can be sold, pending[itemID] items whose data
 -- the client is still loading, and requested[itemID] those already asked for. Each is asked for once per cache: the
 -- client answers some (items its data lacks) with a failure every time, and asking again would restart the
 -- calculation forever.
@@ -76,10 +76,22 @@ function Calc.NewCache(pricing)
         pending = {}, requested = {}, created = GetTime()}
 end
 
--- One unit of a material and where its price came from, under the cache's pricing.
+-- Whether the client has loaded an item, for a pricing that needs it (needsItemData). The first time it has not, its
+-- data is asked for and the item is pending until it arrives; one that fails to load counts as loaded, unpriced.
+function Calc.Loaded(cache, itemID)
+    if not cache.pricing.needsItemData or C_Item.GetItemInfo(itemID) then return true end
+    if cache.requested[itemID] then return not cache.pending[itemID] end
+    cache.requested[itemID], cache.pending[itemID] = true, true
+    C_Item.RequestLoadItemDataByID(itemID)
+    return false
+end
+
+-- One unit of a material and where its price came from, under the cache's pricing. Nil, uncached, while the item
+-- loads (Calc.Loaded).
 function Calc.MaterialPrice(reader, cache, itemID)
     local value = cache.material[itemID]
     if value == nil then
+        if not Calc.Loaded(cache, itemID) then return nil end
         local price, source = cache.pricing:Material(reader, itemID)
         value = price or false
         cache.material[itemID], cache.source[itemID] = value, source
@@ -91,6 +103,7 @@ end
 function Calc.SalePrice(reader, cache, itemID)
     local value = cache.sale[itemID]
     if value == nil then
+        if not Calc.Loaded(cache, itemID) then return nil end
         local price, source, cut = cache.pricing:Sale(reader, itemID)
         value = price or false
         cache.sale[itemID], cache.saleSource[itemID], cache.saleCut[itemID] = value, source, cut or 0

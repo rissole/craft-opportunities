@@ -3,7 +3,7 @@ local addonName, Crafts = ...
 -- Craft Opportunities: profitable crafts across this account's characters. Recipes and requirements come from
 -- SkillUp Forever's addon API (SkillUp.lua) when it is installed, else Crafter's Journal's tables (CraftersJournal.lua),
 -- else only the recorded recipes, read from the client (Client.lua); each character's professions and learned recipes are recorded here (Characters.lua). Prices come
--- from TradeSkillMaster when it is installed, else from Auctionator and vendors (Prices.lua). Only settings and those character records are saved.
+-- from TradeSkillMaster when it is installed, else from Auctioneer or Auctionator and vendors (Prices.lua). Only settings and those character records are saved.
 -- The addon table is Crafts itself; Init.lua, loaded last, runs its lifecycle.
 Crafts.name = addonName
 Crafts.events = {"PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "NEW_RECIPE_LEARNED",
@@ -156,7 +156,7 @@ function Crafts:Dependencies()
     if not Crafts.HasSkillUp() then return self:Fallback(), "ok" end
     local reader, reason = self.SkillUp.Open()
     if reader then
-        -- Prices never stop it: without TSM it prices with Auctionator, and without Auctionator either, on vendor
+        -- Prices never stop it: without TSM it prices with Auctioneer or Auctionator, and without either, on vendor
         -- prices alone (Prices.lua); the status line says which.
         return reader, "ok"
     elseif reason == "skillup" then
@@ -202,7 +202,7 @@ function Crafts:OnEvent(event, ...)
     end
 end
 
--- A fresh pricing snapshot for one calculation: TSM's when TSM is installed, else Auctionator's (Prices.lua).
+-- A fresh pricing snapshot for one calculation: TSM's when TSM is installed, else Auctioneer's or Auctionator's (Prices.lua).
 function Crafts:Pricing()
     return self.Prices.Current(self.saved)
 end

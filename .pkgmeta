@@ -9,6 +9,7 @@ optional-dependencies:
   - skillup-forever
   - crafters-journal
   - tradeskill-master
+  - auctioneer-forever
   - auctionator
 
 ignore:

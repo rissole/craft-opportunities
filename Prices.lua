@@ -7,9 +7,10 @@ local _, Crafts = ...
 --                at TSM's MatPrice (its material cost method), products at TSM's craft value for that item (a Crafting
 --                operation's override, else the Default craft value method). No auction house cut is ever taken: as in
 --                TSM, a sale expression carries its own (for example * 0.95).
---   Without TSM: Auctionator's latest buyout; a material costs the cheaper of that and a vendor's price; a product
---                sells for its vendor sell price, or (the Pricing choice, with Auctionator loaded) its auction price
---                less the auction house cut when that is more.
+--   Without TSM: the auction price is Auctioneer's market value, else Auctionator's latest buyout (each item takes the
+--                first that has one); a material costs the cheaper of that and a vendor's price; a product sells for
+--                its vendor sell price, or (the Pricing choice, with either loaded) its auction price less the auction
+--                house cut when that is more.
 --
 -- Prices.Current picks one for each calculation and returns a snapshot of the settings it uses. Calc.lua asks the
 -- snapshot for prices; the window asks it what to say. Every snapshot has:
@@ -26,13 +27,13 @@ Crafts.Prices = Prices
 -- any other material takes TSM's Default material cost method directly, which is what MatPrice would use. TSM's own
 -- default method stands in when its setting cannot be read.
 Prices.TSM_MAT_METHOD_DEFAULT = "min(dbmarket, crafting, vendorbuy, convert(dbmarket))"
--- The fallbacks, used only when TSM's own methods cannot be used here. When TSM offers Auctionator's auction value as
--- its AtrValue source, both follow it: materials also take TSM's conversions (for example three lesser essences for a
--- greater one). Without AtrValue they fall back to SkillUp Forever's TSM expression: the latest snapshot, its lowest
--- buyout, then the 14-day market value. The sale fallbacks take the 5% auction house cut in the expression, as TSM's
--- own default craft value does, since the TSM pricing takes none itself.
-Prices.AUCTIONATOR_MATERIAL = "min(AtrValue, convert(AtrValue))"
-Prices.AUCTIONATOR_SALE = "AtrValue * 0.95"
+-- The fallbacks, used only when TSM's own methods cannot be used here. When TSM offers the addons' auction values as
+-- sources (AucMarket for Auctioneer's market value, AtrValue for Auctionator's), both follow them, Auctioneer's first
+-- as without TSM: materials also take TSM's conversions (for example three lesser essences for a greater one).
+-- Without either they fall back to SkillUp Forever's TSM expression: the latest snapshot, its lowest buyout, then the
+-- 14-day market value. The sale fallbacks take the 5% auction house cut in the expression, as TSM's own default craft
+-- value does, since the TSM pricing takes none itself.
+Prices.AUCTION_SOURCES = {"AucMarket", "AtrValue"}
 Prices.SKILLUP_TSM = "first(DBRecent, DBMinBuyout, DBMarket)"
 Prices.SKILLUP_TSM_SALE = Prices.SKILLUP_TSM .. " * 0.95"
 -- The sale expression while the "Sell to a vendor" toggle is on.
@@ -52,6 +53,12 @@ end
 
 function Prices.HasTSM()
     return TSM_API ~= nil and type(TSM_API.GetCustomPriceValue) == "function"
+end
+
+-- Auctioneer's market value: its statistic over the scans it has recorded, so a single odd listing moves it little.
+local function AuctioneerMarketValue()
+    local api = AucAdvanced and AucAdvanced.API
+    return api and type(api.GetMarketValue) == "function" and api.GetMarketValue or nil
 end
 
 local function AuctionatorAPI()
@@ -85,15 +92,23 @@ end
 
 -- TradeSkillMaster ----------------------------------------------------------------------------------------------
 
--- The default material and sale expressions, which fallback they use ("auctionator" or "skillup"), and whether each
+-- The default material and sale expressions, which fallback they use ("auction" or "skillup"), and whether each
 -- is TSM's own (the sale's fourth value, the material's fifth). TSM's own are its material cost (Prices.TSMMaterial)
 -- and its Default craft value method (Settings > Crafting), when usable here. TSM registers its AtrValue source only
 -- when Auctionator is enabled, so a valid AtrValue means Auctionator prices are available.
 function Prices.DefaultExpressions()
     local material, sale, origin = Prices.SKILLUP_TSM, Prices.SKILLUP_TSM_SALE, "skillup"
+    local valid = {}
     if TSM_API and type(TSM_API.IsCustomPriceValid) == "function" then
-        local ok, valid = pcall(TSM_API.IsCustomPriceValid, "AtrValue")
-        if ok and valid then material, sale, origin = Prices.AUCTIONATOR_MATERIAL, Prices.AUCTIONATOR_SALE, "auctionator" end
+        for _, source in ipairs(Prices.AUCTION_SOURCES) do
+            local ok, isValid = pcall(TSM_API.IsCustomPriceValid, source)
+            if ok and isValid then valid[#valid + 1] = source end
+        end
+    end
+    if #valid > 0 then
+        local auction = #valid == 1 and valid[1] or "first(" .. table.concat(valid, ", ") .. ")"
+        material = "min(" .. auction .. ", convert(" .. auction .. "))"
+        sale, origin = auction .. " * 0.95", "auction"
     end
     local tsmMaterial, craftValue = Prices.TSMMaterial(), Prices.TSMCraftValue()
     return tsmMaterial or material, craftValue or sale, origin, craftValue ~= nil, tsmMaterial ~= nil
@@ -248,7 +263,8 @@ end
 
 -- Without TradeSkillMaster ------------------------------------------------------------------------------------
 
--- What a product sells for without TSM: {id, label}. "auction" needs Auctionator; without it, "vendor" stands in.
+-- What a product sells for without TSM: {id, label}. "auction" needs Auctioneer or Auctionator; without either,
+-- "vendor" stands in.
 Prices.SALE_OPTIONS = {
     {"vendor", "Vendor price"},
     {"auction", "Auction price if higher"},
@@ -258,23 +274,51 @@ function Prices.HasAuctionator()
     return AuctionatorAPI() ~= nil
 end
 
+function Prices.HasAuctioneer()
+    return AuctioneerMarketValue() ~= nil
+end
+
+-- The loaded auction price addons, in the order they are asked: Auctioneer, then Auctionator. Empty without either.
+function Prices.AuctionSources()
+    local sources = {}
+    if Prices.HasAuctioneer() then sources[#sources + 1] = "Auctioneer" end
+    if Prices.HasAuctionator() then sources[#sources + 1] = "Auctionator" end
+    return sources
+end
+
 local Basic = {mode = "basic"}
 Basic.__index = Basic
 
--- Auctionator's latest recorded buyout.
+-- Each source's auction price for one item, nil when it has none. Auctioneer prices item links, so an item the
+-- client has not loaded yet has no Auctioneer price.
+local AUCTION = {
+    Auctioneer = function(itemID)
+        local link = select(2, C_Item.GetItemInfo(itemID))
+        if not link then return nil end
+        local ok, value = pcall(AuctioneerMarketValue(), link)
+        return ok and Positive(value) or nil
+    end,
+    Auctionator = function(itemID)
+        local ok, value = pcall(AuctionatorAPI().GetAuctionPriceByItemID, Crafts.name or "CraftOpportunities", itemID)
+        return ok and Positive(value) or nil
+    end,
+}
+
+-- The first loaded source's auction price that has one, and that source's name.
 function Basic:Auction(itemID)
-    local api = AuctionatorAPI()
-    if not api then return nil end
-    local ok, value = pcall(api.GetAuctionPriceByItemID, Crafts.name or "CraftOpportunities", itemID)
-    return ok and Positive(value) or nil
+    for _, source in ipairs(self.sources) do
+        local value = AUCTION[source](itemID)
+        if value then return value, source end
+    end
+    return nil
 end
 
 -- The cheaper of a vendor's price and the auction price; on a tie, the vendor.
 function Basic:Material(reader, itemID)
-    local market = self:Auction(itemID)
+    local market, auction = self:Auction(itemID)
     local vendor, source = Vendor(reader, itemID)
     if vendor and (not market or vendor <= market) then return vendor, source end
-    if market then return market, "Auctionator" end
+    if market then return market, auction end
     return nil
 end
 
@@ -282,9 +326,10 @@ end
 -- pays none, when that brings more.
 function Basic:Sale(reader, itemID)
     local sell = Positive((reader.SellPrice(itemID)))
-    local market = self.sale == "auction" and self:Auction(itemID) or nil
+    local market, auction
+    if self.sale == "auction" then market, auction = self:Auction(itemID) end
     if market and (not sell or market * (1 - Prices.AUCTION_CUT / 100) > sell) then
-        return market, "Auctionator", Prices.AUCTION_CUT
+        return market, auction, Prices.AUCTION_CUT
     end
     if sell then return sell, "Vendor sell price", 0 end
     return nil
@@ -336,13 +381,16 @@ function Prices.Current(saved)
             "\031")
         return snapshot
     end
-    local source = AuctionatorAPI() and "Auctionator" or nil
-    -- The saved choice is kept while Auctionator is not loaded, and vendor prices stand in.
-    local sale = source and saved.saleWithoutTSM == "auction" and "auction" or "vendor"
+    local sources = Prices.AuctionSources()
+    local names = table.concat(sources, " and ")
+    -- The saved choice is kept while neither auction addon is loaded, and vendor prices stand in.
+    local sale = #sources > 0 and saved.saleWithoutTSM == "auction" and "auction" or "vendor"
     return setmetatable({
-        source = source,
+        sources = sources,
         sale = sale,
-        label = (source or "No TSM or Auctionator") .. ", crafts sell for: " .. SaleLabel(sale):lower(),
-        key = table.concat({"basic", tostring(source), sale}, "\031"),
+        -- Auctioneer prices an item only once the client has loaded it (Calc.Loaded).
+        needsItemData = sources[1] == "Auctioneer",
+        label = (#sources > 0 and names or "No auction prices") .. ", crafts sell for: " .. SaleLabel(sale):lower(),
+        key = table.concat({"basic", names, sale}, "\031"),
     }, Basic)
 end

@@ -1,5 +1,11 @@
 # Craft Opportunities
 
+## 3.6.0
+
+- **Auctioneer (Forever)** is now a price source. Without TSM, auction prices are Auctioneer's market value, with
+  Auctionator's latest scan for items Auctioneer has no value for yet. Vendor prices come from its Informant.
+- With TSM, the fallback prices follow `AucMarket` as well as `AtrValue`.
+
 ## 3.5.0
 
 - Recipes your characters know now take their materials and yield from the game, so a patch that changes them shows

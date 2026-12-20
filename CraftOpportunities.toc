@@ -1,13 +1,13 @@
 ## Interface: 16001
 ## Title: Craft Opportunities
 ## Category: Professions
-## Notes: Profitable crafts across your characters. Priced with TSM when installed, else with Auctionator. SkillUp Forever adds the recipes they could learn.
+## Notes: Profitable crafts across your characters. Priced with TSM when installed, else with Auctioneer or Auctionator. SkillUp Forever adds the recipes they could learn.
 ## Author: rissole
 ## Version: @project-version@
 ## X-Website: https://github.com/rissole/craft-opportunities
 ## X-License: MIT
 ## X-Curse-Project-ID: 1810012
-## OptionalDeps: SkillUpForever, CraftersJournal, TradeSkillMaster, Auctionator
+## OptionalDeps: SkillUpForever, CraftersJournal, TradeSkillMaster, Auc-Advanced, Informant, Auctionator
 ## SavedVariables: CraftOpportunitiesDB
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## AddonCompartmentFunc: CraftOpportunities_OnAddonCompartmentClick
